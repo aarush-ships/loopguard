@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "loopguard"
+version = "0.2.0"
+description = "Active AI agent loop and quota circuit breaker in pure Python 3.11 stdlib."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Aarush Gupta" }]
+dependencies = []
+
+[project.scripts]
+loopguard = "loopguard.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["loopguard*"]
