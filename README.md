@@ -23,7 +23,7 @@ loopguard run --max-steps 40 --max-cost 1.50 --repeat 3 -- python my_agent.py
 
 Run the local `127.0.0.1` HTTP circuit-breaker proxy:
 ```bash
-loopguard proxy --port 4040 --upstream https://api.openai.com --max-cost 2.00
+loopguard proxy --port 4040 --upstream https://api.openai.com --max-cost 2.00 --max-steps 60
 ```
 
 Launch the local dashboard, audit a log file, or check status:
@@ -37,6 +37,7 @@ loopguard status
 
 - **Separate UI Process Abort:** If `loopguard ui` runs in a separate process from `loopguard run` without a shared `ProcessSupervisor`, clicking Abort records `abort_requested` in SQLite rather than sending OS signals across process boundaries; `loopguard run` polls and honors `abort_requested` on its next check.
 - **Pricing Table:** Model pricing (`PRICING_VERSION = 2026-12-14`) is an estimate and may differ from your provider's negotiated or updated billing rates.
+- **Local model servers:** loopback and LAN upstreams are blocked by default. Add `--allow-private-upstream` to proxy to one, for example `loopguard proxy --upstream http://127.0.0.1:11434 --allow-private-upstream`. Cloud metadata addresses stay blocked. `python -m loopguard` works the same as the `loopguard` command.
 - **HTTPS Upstream Only / No Local TLS:** The local proxy speaks plain HTTP on `127.0.0.1` and forwards to your configured `--upstream` URL (HTTPS recommended for remote APIs).
 
 ## Uninstall / Data Cleanup

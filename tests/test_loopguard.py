@@ -17,7 +17,7 @@ from loopguard.adapters import AnthropicAdapter, OpenAIAdapter, ParsedUsage, get
 from loopguard.detector import BudgetLedger, CircuitBreaker, GuardConfig, estimate_cost_usd
 from loopguard.runner import audit_log_file, run_guarded_command, start_proxy_server
 from loopguard.store import LoopStore
-from loopguard.supervisor import ProcessSupervisor
+from loopguard.supervisor import ProcessSupervisor, close_process_pipes
 from loopguard.web import start_ui_server
 
 
@@ -194,6 +194,7 @@ class TestProcessSupervisor(unittest.TestCase):
             stderr=subprocess.PIPE,
             start_new_session=(os.name != "nt"),
         )
+        self.addCleanup(close_process_pipes, proc)
         sup.register("sess_live", proc)
         res1 = sup.request_abort("sess_live")
         self.assertTrue(res1["found"])
@@ -212,6 +213,7 @@ class TestProcessSupervisor(unittest.TestCase):
             stderr=subprocess.PIPE,
             start_new_session=(os.name != "nt"),
         )
+        self.addCleanup(close_process_pipes, proc)
         proc.wait(timeout=5)
         sup.register("sess_done", proc)
         res = sup.request_abort("sess_done")
@@ -234,6 +236,7 @@ class TestProcessSupervisor(unittest.TestCase):
             text=True,
             start_new_session=True,
         )
+        self.addCleanup(close_process_pipes, proc)
         assert proc.stdout is not None
         _ = proc.stdout.readline()
         sup.register("sess_stubborn", proc)
@@ -320,6 +323,7 @@ class TestRunnerProxyAndUI(unittest.TestCase):
                 proxy = start_proxy_server(
                     port=0,
                     upstream_url=f"http://127.0.0.1:{u_port}",
+                    allow_private_upstream=True,
                     config=GuardConfig(repeat_threshold=5, max_tokens=200),
                     store=store,
                 )
@@ -474,6 +478,7 @@ class TestRunnerProxyAndUI(unittest.TestCase):
                     stderr=subprocess.PIPE,
                     start_new_session=(os.name != "nt"),
                 )
+                self.addCleanup(close_process_pipes, proc)
                 sup.register(sid, proc)
                 server = start_ui_server(port=0, store=store, supervisor=sup)
                 port = server.server_address[1]

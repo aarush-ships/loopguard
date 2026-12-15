@@ -93,6 +93,16 @@ def terminate_process_tree(proc: subprocess.Popen[str], grace_sec: float = 1.5) 
         return proc.poll() is not None, proc.poll()
 
 
+def close_process_pipes(proc: subprocess.Popen[Any]) -> None:
+    """Close any stdin/stdout/stderr pipes we opened so no file descriptors leak."""
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
 class ProcessSupervisor:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -138,6 +148,8 @@ class ProcessSupervisor:
             proc = entry.proc
 
         terminated, rc = terminate_process_tree(proc, grace_sec=grace_sec)
+        if terminated:
+            close_process_pipes(proc)
         with self._lock:
             entry.exit_code = rc
             if terminated:

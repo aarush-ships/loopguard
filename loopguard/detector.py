@@ -162,9 +162,11 @@ class CircuitBreaker:
         tokens_in: int = 0,
         tokens_out: int = 0,
         cost_usd: float = 0.0,
+        count_step: bool = True,
     ) -> Decision:
         fp = normalize_fingerprint(text)
-        self.steps += 1
+        if count_step:
+            self.steps += 1
         self.tokens_in += max(0, tokens_in)
         self.tokens_out += max(0, tokens_out)
         self.cost_usd += max(0.0, cost_usd)

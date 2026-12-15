@@ -30,6 +30,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_proxy = sub.add_parser("proxy", help="Start local 127.0.0.1 LLM circuit-breaker proxy")
     p_proxy.add_argument("--port", type=int, default=4040)
     p_proxy.add_argument("--upstream", type=str, default="https://api.openai.com")
+    p_proxy.add_argument("--max-steps", type=int, default=60)
+    p_proxy.add_argument(
+        "--allow-private-upstream",
+        action="store_true",
+        help="Allow loopback/LAN upstreams (e.g. a local model server). Metadata IPs stay blocked.",
+    )
     p_proxy.add_argument("--max-tokens", type=int, default=250000)
     p_proxy.add_argument("--max-cost", type=float, default=2.0)
     p_proxy.add_argument("--repeat", type=int, default=3)
@@ -72,6 +78,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_proxy(args: argparse.Namespace) -> int:
     config = GuardConfig(
+        max_steps=args.max_steps,
         max_tokens=args.max_tokens,
         max_cost_usd=args.max_cost,
         repeat_threshold=args.repeat,
@@ -83,6 +90,7 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
                 upstream_url=args.upstream,
                 config=config,
                 store=store,
+                allow_private_upstream=args.allow_private_upstream,
             )
         except ValueError as exc:
             sys.stderr.write(f"Error: {exc}\n")
