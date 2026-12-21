@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 import json
 import os
 import queue
@@ -61,18 +62,70 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _PROXY_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 
-def _validate_upstream_url(upstream_url: str) -> str:
+# Addresses that are never acceptable upstreams, even with --allow-private-upstream:
+# cloud instance-metadata endpoints (IPv4 link-local IMDS and AWS's IPv6 IMDS).
+_ALWAYS_BLOCKED_UPSTREAM_IPS = frozenset(
+    {
+        ipaddress.ip_address("169.254.169.254"),
+        ipaddress.ip_address("fd00:ec2::254"),
+    }
+)
+
+
+def _parse_ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Parse dotted, IPv6, and legacy numeric IPv4 forms (``2852039166``, ``0x7f000001``)."""
+    try:
+        return ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    try:
+        packed = socket.inet_aton(host)  # accepts decimal/hex/octal/short IPv4 forms
+    except (OSError, ValueError):
+        return None
+    return ipaddress.IPv4Address(packed)
+
+
+def _check_upstream_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address, host: str, allow_private: bool
+) -> None:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip in _ALWAYS_BLOCKED_UPSTREAM_IPS or ip.is_link_local:
+        raise ValueError(f"Blocked link-local/metadata upstream host: {host} ({ip})")
+    if ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        raise ValueError(f"Blocked unspecified/multicast/reserved upstream host: {host} ({ip})")
+    if not allow_private and (ip.is_loopback or ip.is_private or not ip.is_global):
+        raise ValueError(
+            f"Blocked loopback/private upstream host: {host} ({ip}). "
+            "Pass --allow-private-upstream to proxy to a local or LAN model server."
+        )
+
+
+def _validate_upstream_url(upstream_url: str, allow_private: bool = False) -> str:
     parsed = urllib.parse.urlsplit(upstream_url.strip())
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc or not parsed.hostname:
         raise ValueError("upstream_url must use http:// or https:// with a valid host")
-    try:
-        ip = ipaddress.ip_address(parsed.hostname)
-        if ip.is_link_local or ip.is_unspecified:
-            raise ValueError(f"Blocked link-local/unspecified upstream host: {parsed.hostname}")
-    except ValueError as exc:
-        if "Blocked" in str(exc):
-            raise
-    return upstream_url.rstrip("/")
+    host = parsed.hostname
+    literal = _parse_ip_literal(host)
+    if literal is not None:
+        candidates = [literal]
+    else:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme.lower() == "https" else 80), proto=socket.IPPROTO_TCP)
+        except (socket.gaierror, UnicodeError, OSError) as exc:
+            raise ValueError(f"Could not resolve upstream host {host!r}: {exc}") from exc
+        candidates = []
+        for info in infos:
+            addr = str(info[4][0]).split("%", 1)[0]
+            try:
+                candidates.append(ipaddress.ip_address(addr))
+            except ValueError:
+                continue
+        if not candidates:
+            raise ValueError(f"Upstream host {host!r} did not resolve to an IP address")
+    for ip in candidates:
+        _check_upstream_ip(ip, host, allow_private)
+    return upstream_url.strip().rstrip("/")
 
 
 def _normalize_proxy_path(raw_path: str) -> str:
@@ -373,11 +426,12 @@ def start_proxy_server(
     config: GuardConfig,
     store: LoopStore,
     host: str = "127.0.0.1",
+    allow_private_upstream: bool = False,
 ) -> ThreadingHTTPServer:
     if host not in ("127.0.0.1", "localhost", "::1"):
         raise ValueError("Proxy host must be a loopback address (127.0.0.1)")
 
-    upstream_base = _validate_upstream_url(upstream_url)
+    upstream_base = _validate_upstream_url(upstream_url, allow_private=allow_private_upstream)
     breaker = CircuitBreaker(config)
     ledger = BudgetLedger(max_tokens=config.max_tokens, max_cost_usd=config.max_cost_usd)
     lock = threading.Lock()
@@ -695,8 +749,11 @@ def start_proxy_server(
                     if parsed_usage.usage_known and (t_in > 0 or t_out > 0):
                         with lock:
                             state["total_cost_usd"] += cost
+                            # The request already counted as this call's step; the
+                            # response only adds usage, so it must not count again.
                             usage_decision = breaker.inspect_event(
                                 kind="llm_response",
+                                count_step=False,
                                 text=f"usage:{model}:{t_in}:{t_out}",
                                 tokens_in=t_in,
                                 tokens_out=t_out,
